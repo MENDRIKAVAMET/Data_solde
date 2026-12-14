@@ -29,6 +29,8 @@ class SmsReceiver : BroadcastReceiver() {
 }
 
 class ParseWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
+    private fun again() = if (runAttemptCount < 5) Result.retry() else Result.failure()
+
     override fun doWork(): Result {
         val prefs = applicationContext.prefs()
         val key = prefs.getString("key", "") ?: ""
@@ -41,9 +43,11 @@ class ParseWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
                 "1 Go = 1024 Mo. Date du SMS (epoch ms) : $time"
             val msg = { role: String, text: String? -> JSONObject().put("role", role).put("content", text) }
             val req = JSONObject()
-                .put("model", prefs.getString("model", "grok-4.7"))
+                .put("model", applicationContext.model())
+                .put("temperature", 0)
+                .put("response_format", JSONObject().put("type", "json_object"))
                 .put("messages", org.json.JSONArray().put(msg("system", system)).put(msg("user", inputData.getString("sms"))))
-            val con = URL("https://api.x.ai/v1/chat/completions").openConnection() as HttpURLConnection
+            val con = URL("https://api.groq.com/openai/v1/chat/completions").openConnection() as HttpURLConnection
             con.requestMethod = "POST"
             con.doOutput = true
             con.connectTimeout = 30000
@@ -51,8 +55,10 @@ class ParseWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             con.setRequestProperty("Content-Type", "application/json")
             con.setRequestProperty("Authorization", "Bearer $key")
             con.outputStream.use { it.write(req.toString().toByteArray()) }
-            if (con.responseCode != 200) {
-                applicationContext.notify("Analyse du SMS impossible", "Erreur ${con.responseCode} : vérifie la clé et le modèle")
+            val code = con.responseCode
+            if (code == 429 || code >= 500) return again()
+            if (code != 200) {
+                applicationContext.notify("Analyse du SMS impossible", "Erreur $code : vérifie la clé Groq et le modèle")
                 return Result.failure()
             }
             val content = JSONObject(con.inputStream.bufferedReader().readText())
@@ -67,7 +73,7 @@ class ParseWorker(c: Context, p: WorkerParameters) : Worker(c, p) {
             }
             Result.success()
         } catch (e: java.io.IOException) {
-            Result.retry()
+            again()
         } catch (e: Exception) {
             applicationContext.notify("SMS non compris", "Saisis le forfait à la main")
             Result.failure()
