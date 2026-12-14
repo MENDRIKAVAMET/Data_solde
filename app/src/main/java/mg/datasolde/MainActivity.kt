@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
@@ -32,6 +33,10 @@ class MainActivity : ComponentActivity() {
     private var refresh by mutableIntStateOf(0)
     private var resumed by mutableStateOf(false)
 
+    private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        startLiveIfEnabled()
+    }
+
     override fun onResume() { super.onResume(); checkPlan(); resumed = true; refresh++ }
     override fun onPause() { resumed = false; super.onPause() }
 
@@ -42,16 +47,11 @@ class MainActivity : ComponentActivity() {
         val wanted = mutableListOf(Manifest.permission.RECEIVE_SMS)
         if (Build.VERSION.SDK_INT >= 33) wanted += Manifest.permission.POST_NOTIFICATIONS
         val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
-        if (missing.isNotEmpty()) requestPermissions(missing.toTypedArray(), 1)
+        if (missing.isNotEmpty()) permLauncher.launch(missing.toTypedArray())
         startLiveIfEnabled()
         WorkManager.getInstance(this).enqueueUniquePeriodicWork("check", ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<CheckWorker>(15, TimeUnit.MINUTES).build())
         setContent { AppTheme { Surface(Modifier.fillMaxSize()) { Screen() } } }
-    }
-
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        startLiveIfEnabled()
     }
 
     /** Anciennes clés/modèles xAI : on les retire, ils ne fonctionnent pas avec Groq. */
